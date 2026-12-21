@@ -10,4 +10,4 @@ window.FIREBASE_CONFIG = {
   appId: "1:330524671212:web:5b1ccd10af3a00c371b9c9"
 };;
 // 出演者の手直しができる人（スタさん）のユーザーID。ログイン後に分かるので、あとで入れます。
-window.FIREBASE_OWNER_UID = "";
+window.FIREBASE_OWNER_UID = "1xdCwbKxUOSs2aPr8m7RCBDijoV2";
