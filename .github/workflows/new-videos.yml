@@ -1,0 +1,25 @@
+name: 新着動画チェック
+on:
+  schedule:
+    - cron: "23 */3 * * *"
+    - cron: "47 18 1 * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+concurrency: new-videos
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: YouTubeを確かめる
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          MODE: ${{ github.event.schedule == '47 18 1 * *' && 'monthly' || '' }}
+        run: python3 auto/check_new.py $MODE
+      - name: サイトに反映する
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash auto/publish.sh
