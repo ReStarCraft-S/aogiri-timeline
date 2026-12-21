@@ -399,6 +399,16 @@ nav.tabs a{white-space:nowrap}
 .progress{height:10px;border-radius:5px;background:var(--paper);overflow:hidden;border:1px solid var(--line)}
 .progress span{display:block;height:100%;background:var(--c2)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+/* ---- 新着 ---- */
+.nbadge{display:inline-block;margin-left:5px;min-width:18px;padding:0 5px;border-radius:999px;background:var(--c1);color:#fff;font-size:11px;line-height:18px;text-align:center;vertical-align:1px}
+.nbadge[hidden]{display:none}
+.newhead{display:grid;gap:8px;margin-bottom:14px}
+.newhead h2{margin:0;font-size:20px}
+.newhead .note{margin:0}
+.newday{margin:18px 0 8px;font-size:15px;font-weight:700}
+.newday small{margin-left:8px;color:var(--muted);font-weight:400;font-size:12.5px}
+.tag.nw{background:var(--c1);color:#fff}
+.tag.up{background:var(--paper);color:var(--ink);border:1px solid var(--line)}
 </style>
 </head>
 <body>
@@ -407,6 +417,7 @@ nav.tabs a{white-space:nowrap}
   <h1 class="brand">あおぎりダイジェスト<small>非公式相関タイムライン ・ <a href="#about">このサイトについて</a> ・ <span id="updated">読み込み中…</span></small></h1>
   <nav class="tabs" aria-label="表示切り替え">
     <a href="#map" data-view="map">相関図</a>
+    <a href="#new" data-view="new">新着<span class="nbadge" id="newBadge" hidden></span></a>
     <a href="#list" data-view="list">タイムライン</a>
     <a href="#chrono" data-view="chrono">年表</a>
     <a href="#members" data-view="members">メンバー</a>
@@ -424,6 +435,14 @@ nav.tabs a{white-space:nowrap}
       </div>
       <aside class="panel" id="panel" aria-live="polite"></aside>
     </div>
+  </section>
+
+  <section id="view-new" class="view" hidden>
+    <div class="newhead">
+      <h2>新着動画</h2><p class="note" id="newNote"></p>
+      <div class="chips" id="newChips"></div>
+    </div>
+    <div id="newBody"></div>
   </section>
 
   <section id="view-list" class="view" hidden>
@@ -639,6 +658,7 @@ const castStore = {
 function applyCastFixes(){
   for (const v of V) v.members = castStore.fixes.has(v.id) ? castStore.fixes.get(v.id) : v.auto;
   computePairs(); drawMap(); drawPanel();
+  if (!$("#view-new").hidden) renderNew();
   if (!$("#view-list").hidden) runFilter();
   if (sheetId && !castEdit) renderSheet(byId.get(sheetId), sheetText);
 }
@@ -726,8 +746,57 @@ const SK = { v:0, l:1, c:2 }, SKL = { v:"再生数", l:"高評価数", c:"コメ
 const STAT_ORDER = o => o in SK;
 const stOf = v => ST && ST.s[v.id];
 const fmtN = n => n == null ? "－" : n >= 1e8 ? (n/1e8).toFixed(n >= 1e9 ? 0 : 1).replace(/\.0$/,"") + "億" : n >= 1e4 ? (n/1e4).toFixed(n >= 1e6 ? 0 : 1).replace(/\.0$/,"") + "万" : n.toLocaleString();
-function stHTML(v){ const s = stOf(v); if (!s) return ""; return `<span class="st" title="${esc(ST.at)}時点：再生 ${s[0] == null ? "非公開" : s[0].toLocaleString()} ／ 高評価 ${s[1] == null ? "非公開" : s[1].toLocaleString()} ／ コメント ${s[2] == null ? "オフ" : s[2].toLocaleString()}"><span aria-label="再生">▶</span>${fmtN(s[0])}<span aria-label="高評価">♡</span>${fmtN(s[1])}<span aria-label="コメント">💬</span>${fmtN(s[2])}</span>`; }
-function loadStats(){ return fetch("stats.json", { cache:"no-cache" }).then(r => r.json()).then(d => { ST = d; if (!$("#view-list").hidden){ if (STAT_ORDER(F.order)) runFilter(); else renderList(); } if (!$("#view-chrono").hidden && EF.tab === "pop") renderEvents(); }).catch(e => console.warn("stats", e)); }
+function stHTML(v){ const s = stOf(v); if (!s) return ""; return `<span class="st" title="${esc(s[3] || ST.at)}時点：再生 ${s[0] == null ? "非公開" : s[0].toLocaleString()} ／ 高評価 ${s[1] == null ? "非公開" : s[1].toLocaleString()} ／ コメント ${s[2] == null ? "オフ" : s[2].toLocaleString()}"><span aria-label="再生">▶</span>${fmtN(s[0])}<span aria-label="高評価">♡</span>${fmtN(s[1])}<span aria-label="コメント">💬</span>${fmtN(s[2])}</span>`; }
+function loadStats(){ return fetch("stats.json", { cache:"no-cache" }).then(r => r.json()).then(d => { ST = d; if (ND?.s) for (const id in ND.s) ST.s[id] = [...ND.s[id], ND.at]; if (!$("#view-new").hidden) renderNew(); if (!$("#view-list").hidden){ if (STAT_ORDER(F.order)) runFilter(); else renderList(); } if (!$("#view-chrono").hidden && EF.tab === "pop") renderEvents(); }).catch(e => console.warn("stats", e)); }
+
+/* ---------- 新着（new.json は GitHub の自動チェックが約3時間ごとに書きかえる） ---------- */
+let ND = null; // {at, videos, desc, s}
+const isWaiting = v => !!v.wait && v.ts * 1000 > Date.now();
+const NW = {
+  KEY: "aogiri-newseen", seen: null, types: [true,true,true,false], ext: true,
+  added: v => v.add == null ? v.ts : v.add,
+  init(){
+    let t = null; try { t = +localStorage.getItem(this.KEY) || null; } catch(e){}
+    this.seen = t || Math.floor(Date.now()/1000) - 86400; // はじめての人は、直近1日分だけを NEW に
+    this.badge();
+  },
+  isNew(v){ return this.seen != null && this.added(v) > this.seen; },
+  match(v){ return this.types[v.type] && (this.ext || !isExt(v)); },
+  badge(){
+    let last = 0; try { last = +localStorage.getItem(this.KEY) || 0; } catch(e){}
+    const from = Math.max(last, this.seen), n = V.filter(v => this.added(v) > from && this.match(v)).length, b = $("#newBadge");
+    b.hidden = !n; b.textContent = n > 99 ? "99+" : n;
+  },
+  opened(){ // 開いたら「見た」ことにする。NEW の印は、次にページを開くまで残す
+    const m = V.reduce((a, v) => Math.max(a, this.added(v) > Date.now()/1000 ? 0 : this.added(v)), 0);
+    try { if (m) localStorage.setItem(this.KEY, String(Math.max(m, this.seen))); } catch(e){}
+    this.badge();
+  }
+};
+function mergeNew(nd){
+  if (!nd || !Array.isArray(nd.videos)) return;
+  ND = nd;
+  for (const r of nd.videos){
+    const o = byId.get(r[0]);
+    if (o){ if (r[5]){ o.title = r[2]; o.ts = r[3]; o.dur = r[5]; } o.wait = r[10]; if (r[9]) o.add = r[9]; continue; }
+    const v = { id:r[0], ch:r[1], title:r[2], ts:r[3], type:r[4], dur:r[5], members:r[6], sid:r[7], guests:r[8]||[], add:r[9], wait:r[10] };
+    v.auto = v.members; V.push(v); byId.set(v.id, v);
+  }
+  V.sort((a,b) => a.ts - b.ts);
+}
+function renderNew(){
+  const from = Date.now()/1000 - 14*86400;
+  const items = V.filter(v => v.ts >= from && NW.match(v)).reverse(), fresh = items.filter(v => NW.isNew(v)).length;
+  $("#newNote").textContent = `直近2週間の動画 ${items.length}本${fresh ? `（前に見たあとに増えた動画 ${fresh}本）` : ""}${ND ? ` ・ 最終チェック ${ND.at}` : ""}`;
+  $("#newChips").innerHTML = TYPES.map((t,i) => `<button class="chip txt${NW.types[i]?" on":""}" data-nt="${i}" aria-pressed="${NW.types[i]}">${t}</button>`).join("") + `<button class="chip txt${NW.ext?" on":""}" data-nx aria-pressed="${NW.ext}">コラボ先も表示</button>`;
+  const wait = items.filter(isWaiting).reverse(), days = new Map();
+  for (const v of items) if (!isWaiting(v)){ const k = dayKey(v.ts); days.has(k) ? days.get(k).push(v) : days.set(k, [v]); }
+  const sec = (h, vs) => { vs.forEach(v => v.b = 0); return `<h3 class="newday">${h}<small>${vs.length}本</small></h3><div class="rows">${vs.map(rowHTML).join("")}</div>`; };
+  $("#newBody").innerHTML = (wait.length ? sec("これからの配信", wait) : "") + [...days.values()].map(vs => { const d = jst(vs[0].ts); return sec(`${d.getUTCMonth()+1}月${d.getUTCDate()}日（${WD[d.getUTCDay()]}）`, vs); }).join("")
+    || `<div class="empty">この条件の新着はありません。</div>`;
+}
+$("#newChips").addEventListener("click", e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.nt != null) NW.types[+b.dataset.nt] = !NW.types[+b.dataset.nt]; else NW.ext = !NW.ext; renderNew(); });
+$("#newBody").addEventListener("click", e => { const ad = e.target.closest(".addq"); if (ad){ toggleInCur(ad.dataset.add); return; } const r = e.target.closest(".row"); if (r) openSheet(r.dataset.id); });
 
 /* ---------- タイムライン ---------- */
 const F = { people:[], only:false, hosts:[], ext:null, showExt:true, year:null, types:[true,true,true,false], q:"", order:"desc", mark:"all" };
@@ -802,7 +871,7 @@ function rowHTML(v){
   return `<div class="rw"><button class="row${v.b?" b1":""}${s===2?" watched":""}" data-id="${esc(v.id)}"${m?.c ? ` data-color style="--cc:${COLORS[m.c]}"` : ""}>
     <span class="th" style="${thumbStyle(v,120)}">${v.dur && v.type!==1 ? `<span class="dur">${fmtDur(v.dur)}</span>` : ""}${s ? `<span class="prog${s===1?" half":""}"></span>` : ""}</span>
     <span class="rt"><span class="ti">${esc(v.title)}</span>
-    <span class="meta">${isExt(v) ? '<span class="tag ext">コラボ先</span>' : ""}<span class="tag t${v.type}">${TYPES[v.type]}</span>${fmtWhen(v.ts)}<span class="faces">${ico(v.ch,22,"host")}${faces}</span>${s===1?'<span class="badge s1">途中まで</span>':""}${s===2?'<span class="badge s2">見た</span>':""}${m?.sc?.length?`<span>★${m.sc.length}</span>`:""}${m?.m?"<span>メモあり</span>":""}${stHTML(v)}</span></span>
+    <span class="meta">${NW.isNew(v) ? '<span class="tag nw">NEW</span>' : ""}${isWaiting(v) ? '<span class="tag up">配信予定</span>' : ""}${isExt(v) ? '<span class="tag ext">コラボ先</span>' : ""}<span class="tag t${v.type}">${TYPES[v.type]}</span>${fmtWhen(v.ts)}<span class="faces">${ico(v.ch,22,"host")}${faces}</span>${s===1?'<span class="badge s1">途中まで</span>':""}${s===2?'<span class="badge s2">見た</span>':""}${m?.sc?.length?`<span>★${m.sc.length}</span>`:""}${m?.m?"<span>メモあり</span>":""}${stHTML(v)}</span></span>
   </button><button class="addq${inL?" in":""}" data-add="${esc(v.id)}" aria-label="${inL?"リストから外す":"リストに追加"}" title="${inL?"「"+esc(lists.name(lists.cur))+"」から外す":"「"+esc(lists.name(lists.cur)||"あとで見る")+"」に追加"}">${inL?"✓":"＋"}</button></div>`;
 }
 function renderList(){
@@ -873,6 +942,7 @@ $("#tlBody").addEventListener("click", e => {
 /* ---------- 詳細シート ---------- */
 let sheetId = null;
 async function loadDesc(v){
+  if (ND?.desc && v.id in ND.desc) return ND.desc[v.id];
   const mon = utcMonth(v.ts);
   if (!descCache.has(mon)) descCache.set(mon, fetch(`desc/${mon}.json`, { cache:"no-cache" }).then(r => r.ok ? r.json() : {}).catch(() => ({})));
   return (await descCache.get(mon))[v.id] || "";
@@ -1567,19 +1637,20 @@ function renderAbout(){
       <p>動画を開いたときに「出演者がちがう」と気づいたら、教えてもらえるとうれしいです（教えてもらうボタンは準備中です）。年表に足りない出来事も募集します。</p></div>
     ${SC.supportUrl ? `<div class="callout"><h3>このサイトを応援する</h3><p>サーバー代やデータの手直しの励みになります。気が向いたときに、どうぞ。</p><a class="support" href="${esc(SC.supportUrl)}" target="_blank" rel="noopener">${esc(SC.supportLabel || "応援する")}</a></div>` : ""}
     <h3>データの出どころ</h3>
-    <ul class="note"><li>動画・登録者数：YouTube Data API（月に1回以上取り直しています）</li>
+    <ul class="note"><li>動画・登録者数：YouTube Data API（新着動画は約3時間ごと、再生数などは月に1回取り直しています）</li>
       <li>DLsiteの作品：DLsiteのサークル「あおぎり高校」の作品一覧（全年齢の作品だけ）</li>
       <li>誕生日・デビュー日・お知らせ：<a href="https://vhs-city.com/aogirihighschool/" target="_blank" rel="noopener">あおぎり高校 公式サイト</a></li>
       <li>くわしいエピソードや用語は、<a href="https://wikiwiki.jp/aogiri-hs/" target="_blank" rel="noopener">あおぎり高校 非公式wiki</a>へリンクしています（「ママとパパ」の担当者名だけは、wikiを参考にしてまとめました）</li></ul>
-    <p class="note">データ更新：${esc(META.updated)}</p>
+    <p class="note">データ更新：${esc(META.updated)}${ND ? ` ／ 新着チェック：${esc(ND.at)}` : ""}</p>
   </article>`;
 }
 
 /* ---------- 画面の切り替え ---------- */
 function route(){
-  const h = (location.hash || "#map").slice(1); const view = ["map","list","chrono","members","lists","fav","about"].includes(h) ? h : "map";
+  const h = (location.hash || "#map").slice(1); const view = ["map","new","list","chrono","members","lists","fav","about"].includes(h) ? h : "map";
   document.querySelectorAll(".view").forEach(s => s.hidden = s.id !== "view-" + view);
   document.querySelectorAll("nav.tabs a").forEach(a => { if (a.dataset.view === view) a.setAttribute("aria-current","page"); else a.removeAttribute("aria-current"); });
+  if (view === "new"){ renderNew(); NW.opened(); }
   if (view === "fav") renderFav();
   if (view === "lists") renderLists();
   if (view === "chrono") renderChrono();
@@ -1596,17 +1667,22 @@ if ("ResizeObserver" in window){ const ro = new ResizeObserver(measure); ro.obse
 window.addEventListener("resize", measure); measure();
 
 /* ---------- 起動 ---------- */
-fetch("index.json", { cache:"no-cache" }).then(r => r.json()).then(meta => {
+Promise.all([
+  fetch("index.json", { cache:"no-cache" }).then(r => r.json()),
+  fetch("new.json", { cache:"no-cache" }).then(r => r.ok ? r.json() : null).catch(() => null) // 新着が読めなくても、サイトは動かす
+]).then(([meta, nd]) => {
   META = meta; CH = meta.channels; HANDLES = handleMap();
   V = meta.videos.map(r => ({ id:r[0], ch:r[1], title:r[2], ts:r[3], type:r[4], dur:r[5], members:r[6], sid:r[7], guests:r[8]||[] }));
   V.forEach(v => { v.auto = v.members; byId.set(v.id, v); });
+  mergeNew(nd);
   members = CH.map((c,i) => [c,i]).filter(([c]) => c.kind === "member").map(([,i]) => i);
   collabs = CH.map((c,i) => [c,i]).filter(([c]) => c.kind === "collab").map(([,i]) => i);
-  $("#updated").textContent = `データ更新日 ${meta.updated}`;
+  $("#updated").textContent = nd?.at ? `新着チェック ${nd.at}` : `データ更新日 ${meta.updated}`;
+  NW.init();
   if (SC.supportUrl) $("#footSupport").innerHTML = ` <a href="${esc(SC.supportUrl)}" target="_blank" rel="noopener">${esc(SC.supportLabel || "応援する")}</a>`;
   computePairs(); drawMap(); drawPanel(); buildFilterUI(); syncFilterUI(); runFilter(); route(); setStoreNote(); loadStats();
-  store.onChange(() => { if (!$("#view-list").hidden) renderList(); if (!$("#view-fav").hidden) renderFav(); if (!$("#view-lists").hidden) renderLists(); });
-  lists.onChange(() => { if (!$("#view-list").hidden) renderList(); if (!$("#view-lists").hidden) renderLists(); renderDock(); });
+  store.onChange(() => { if (!$("#view-new").hidden) renderNew(); if (!$("#view-list").hidden) renderList(); if (!$("#view-fav").hidden) renderFav(); if (!$("#view-lists").hidden) renderLists(); });
+  lists.onChange(() => { if (!$("#view-new").hidden) renderNew(); if (!$("#view-list").hidden) renderList(); if (!$("#view-lists").hidden) renderLists(); renderDock(); });
   BE.onUser(uid => { store.bind(uid); lists.bind(uid); showLogin(); });
   store.bind(null); lists.bind(null);
   BE.init().then(() => castStore.init()).catch(e => { console.warn("Firebase", e); setStoreNote("ログインの準備ができませんでした。"); });
