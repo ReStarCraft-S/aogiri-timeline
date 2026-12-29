@@ -291,8 +291,8 @@ nav.tabs a{white-space:nowrap}
 .panel.pop{margin-bottom:14px;display:grid;gap:8px}
 .panel.pop[hidden]{display:none}
 #pSvg{width:100%;min-width:560px;height:auto;display:block}
-#pSvg .pb{fill:var(--accent);opacity:.8}
-#pSvg .pb:hover{opacity:1;fill:var(--c1)}
+#pSvg .pb{fill:var(--pb,var(--accent));opacity:.88}
+#pSvg .pb:hover{opacity:1;stroke:var(--ink);stroke-width:1.5}
 #pSvg .gl{stroke:var(--line);stroke-width:1}
 #pSvg .gt{fill:var(--muted);font-variant-numeric:tabular-nums}
 .ptop{margin:6px 0 0;font-size:15px}
@@ -1331,7 +1331,22 @@ const ETABS = [["ev","できごと"],["cal","誕生日・周年カレンダー"]
 const GKINDS = [["bd","誕生日記念"],["an","周年記念"],["live","ライブ・イベント"],["dl","ボイス・ASMR"],["subs","登録者記念"],["other","そのほか"]];
 EF.kinds = new Set(GKINDS.map(k => k[0]));
 const ciByName = n => CH.findIndex(c => c.name === n);
-const memberColor = n => { const i = members.indexOf(ciByName(n)); return i < 0 ? "var(--muted)" : `hsl(${Math.round(i * 360 / members.length + 170) % 360} 62% 46%)`; };
+// メンバーカラー：公式サイトのメンバー紹介で使われている色（2026-12-29確認）
+const MCOL = { "音霊魂子":"#681e8a", "石狩あかり":"#dc3246", "山黒音玄":"#414141", "栗駒こまる":"#503c32", "千代浦蝶美":"#e66ea0", "我部りえる":"#f5afaf", "エトラ":"#555f87", "春雨麗女":"#55c3f0", "ぷわぷわぽぷら":"#82beaa", "萌実":"#00a0af", "月赴ゐぶき":"#8c2341", "うる虎がーる":"#f0aa3c", "八十科むじな":"#6e50a0", "水菜月夏希":"#fac300", "大代真白":"#f0eee6" };
+const rgbOf = h => [1,3,5].map(i => parseInt(h.slice(i,i+2),16));
+const lumOf = c => { const [r,g,b] = c.map(x => { x /= 255; return x <= .03928 ? x/12.92 : ((x+.055)/1.055)**2.4; }); return .2126*r + .7152*g + .0722*b; };
+// 背景に溶ける色だけ、見える濃さになるまで黒（暗い画面では白）を少しずつ混ぜる
+function fitColor(hex, bg, to, min){
+  const c = rgbOf(hex), lb = lumOf(rgbOf(bg));
+  for (let k = 0; k <= 1; k += .04){ const m = c.map(x => Math.round(x + (to - x)*k)), l = lumOf(m); if ((Math.max(l,lb)+.05)/(Math.min(l,lb)+.05) >= min) return `rgb(${m.join(" ")})`; }
+  return hex;
+}
+const mcolCache = {};
+// text=true は文字用（線よりはっきりさせる）
+function memberColor(n, text){
+  const h = MCOL[n]; if (!h) return "var(--muted)";
+  return mcolCache[n + !!text] ||= `light-dark(${fitColor(h, "#ffffff", 0, text ? 3.6 : 2)}, ${fitColor(h, "#1a2424", 255, text ? 4.5 : 3)})`;
+}
 const ymdWhen = s => { const [y,m,d] = s.split("-").map(Number); const w = new Date(Date.UTC(y, m-1, d)).getUTCDay(); return `<span class="when">${y}/${String(m).padStart(2,"0")}/${String(d).padStart(2,"0")}<span class="wd${w}">（${WD[w]}）</span></span>`; };
 const todayStr = () => { const d = jst(Date.now()/1000); return d.toISOString().slice(0,10); };
 const SC = window.SITE_CONFIG || {};
@@ -1402,6 +1417,8 @@ function drawPop(){
     if (!e) return;
     const tip = `<b>${Math.floor(m/100)}年${m%100}月</b>（${e.n}本）<br>${lab}の合計 ${e.sum.toLocaleString()}<br><span class="note">いちばん：${esc(e.top.title)}（${fmtN(stOf(e.top)[k])}）</span>`;
     g += `<rect class="pb" x="${(x+bw*0.12).toFixed(1)}" y="${sy(e.sum).toFixed(1)}" width="${Math.max(1,bw*0.76).toFixed(1)}" height="${(H-B-sy(e.sum)).toFixed(1)}" rx="1.5" data-tip="${esc(tip)}"/>`; });
+  const mc = PF.ch >= 0 && MCOL[CH[PF.ch].name]; // メンバーを選んだら、その人の色の棒にする
+  if (mc) svg.style.setProperty("--pb", memberColor(CH[PF.ch].name)); else svg.style.removeProperty("--pb");
   svg.innerHTML = g;
   const total = vs.reduce((a,v) => a + stOf(v)[k], 0);
   $("#pCap").textContent = `棒は、その月に出た動画（${vs.length.toLocaleString()}本）の${lab}を足したものです。数字は${ST.at}時点のもので、古い動画ほど長く見られて大きくなりやすい点に注意してください。合計 ${fmtN(total)}。`;
@@ -1475,7 +1492,7 @@ function drawGrowth(){
     const last = pts[pts.length-1]; ends.push([Y(last[1]), n, col, last[1]]);
   }
   ends.sort((a,b) => a[0]-b[0]); for (let i = 1; i < ends.length; i++) if (ends[i][0] - ends[i-1][0] < gap) ends[i][0] = ends[i-1][0] + gap;
-  for (const [y, n, col, v] of ends) g += `<text x="${W-R+6}" y="${y+4*z}" class="gn" fill="${col}" font-size="${fs}">${esc(n.length > 5 ? n.slice(0,5) : n)} ${man(v)}</text>`;
+  for (const [y, n, col, v] of ends) g += `<text x="${W-R+6}" y="${y+4*z}" class="gn" fill="${memberColor(n, true)}" font-size="${fs}">${esc(n.length > 5 ? n.slice(0,5) : n)} ${man(v)}</text>`;
   svg.innerHTML = g;
 }
 function renderGoods(){
